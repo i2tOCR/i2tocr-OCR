@@ -1,0 +1,48 @@
+version: '3.8'
+
+services:
+
+  redis:
+    image: redis:7-alpine
+    container_name: ocr-redis
+    restart: always
+    ports:
+      - "6379:6379"
+
+  # ── OCR API (FastAPI) ─────────────────────────────────────────────
+  ocr:
+    build: .
+    image: i2tocr-ocr
+    container_name: ocr-api
+    restart: always
+    depends_on:
+      - redis
+    ports:
+      - "8000:8000"
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Celery Worker ─────────────────────────────────────────────────
+  worker:
+    build: .
+    image: i2tocr-ocr
+    container_name: ocr-worker
+    restart: always
+    depends_on:
+      - redis
+    command: celery -A tasks.celery_app worker --loglevel=INFO --concurrency=2
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
