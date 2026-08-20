@@ -45,7 +45,19 @@ Successful response:
 
 Interactive API documentation is available at `/docs`.
 
-## Deploy from GitHub to Render
+## Deploy without a card on PythonAnywhere
+
+Follow [PYTHONANYWHERE.md](PYTHONANYWHERE.md) for the complete deployment guide.
+The resulting endpoint is:
+
+```text
+https://YOUR_USERNAME.pythonanywhere.com/ocr/sync
+```
+
+The setup downloads Persian and English Tesseract language data into the
+account and generates the API key required by the iOS app.
+
+## Optional: deploy from GitHub to Render
 
 1. Push this repository to GitHub.
 2. In Render, choose **New > Blueprint**.

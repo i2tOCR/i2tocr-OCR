@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
+# Web hosts may start the process from a different working directory. Always
+# resolve .env relative to this source file.
+load_dotenv(Path(__file__).with_name(".env"))
 
 
 def _positive_int(name: str, default: int) -> int:

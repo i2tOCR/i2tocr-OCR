@@ -50,5 +50,6 @@ logs/
 config.ini
 secrets.py
 .env
+tessdata/
 
 # docker-data/.venv/
