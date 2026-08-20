@@ -1,0 +1,38 @@
+name: Test OCR API
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Persian Tesseract and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Verify Persian language data
+        run: tesseract --list-langs | grep --line-regexp fas
+
+      - name: Run tests
+        run: pytest -q
+
+      - name: Build deployment image
+        run: docker build --tag i2tocr-ocr:test .

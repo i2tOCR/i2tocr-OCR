@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: i2tocr-persian-ocr
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: API_KEY
+        generateValue: true
+      - key: OCR_MAX_CONCURRENCY
+        value: "1"
+      - key: OCR_TIMEOUT_SECONDS
+        value: "60"
+      - key: MAX_FILE_MB
+        value: "10"
+      - key: MAX_IMAGE_PIXELS
+        value: "25000000"
