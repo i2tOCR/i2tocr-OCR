@@ -42,6 +42,12 @@ ENV/
 *.log
 logs/
 
+# Node / Cloudflare Workers
+node_modules/
+.wrangler/
+.dev.vars
+.dev.vars.*
+
 # Temporary files
 *.tmp
 *.temp
@@ -50,6 +56,5 @@ logs/
 config.ini
 secrets.py
 .env
-tessdata/
 
 # docker-data/.venv/

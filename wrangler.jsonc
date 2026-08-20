@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "i2tocr-persian-ocr",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-20",
+  "ai": {
+    "binding": "AI"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

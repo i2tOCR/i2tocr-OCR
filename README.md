@@ -1,8 +1,9 @@
 # i2t Persian OCR API
 
-A small, single-container FastAPI service for Persian (`fas`) and mixed
-Persian/English (`fas+eng`) OCR. It uses Tesseract, Pillow, and OpenCV and does
-not require Redis, Celery, a VPS, or a static IP.
+Persian (`fas`) and mixed Persian/English (`fas+eng`) OCR with two runtimes:
+
+- Cloudflare Workers AI for free hosted deployment without a server or Docker.
+- FastAPI, Tesseract, Pillow, and OpenCV for local/Docker execution.
 
 ## API
 
@@ -19,10 +20,10 @@ Both endpoints run OCR directly and return the same response:
 | `lang` | `fas` | `fas` or `fas+eng` |
 | `config` | `--psm 6` | `--psm 4` |
 
-If `API_KEY` is configured, also send it in the `X-API-Key` header.
+The deployed Cloudflare Worker requires an `X-API-Key` header.
 
 ```bash
-curl -X POST 'https://YOUR-SERVICE.onrender.com/ocr/sync' \
+curl -X POST 'https://i2tocr-persian-ocr.YOUR_SUBDOMAIN.workers.dev/ocr/sync' \
   -H 'X-API-Key: YOUR_API_KEY' \
   -F 'file=@persian-document.jpg' \
   -F 'lang=fas+eng' \
@@ -43,33 +44,14 @@ Successful response:
 }
 ```
 
-Interactive API documentation is available at `/docs`.
+The local FastAPI runtime also exposes interactive documentation at `/docs`.
 
-## Deploy without a card on PythonAnywhere
+## Deploy to Cloudflare Workers
 
-Follow [PYTHONANYWHERE.md](PYTHONANYWHERE.md) for the complete deployment guide.
-The resulting endpoint is:
-
-```text
-https://YOUR_USERNAME.pythonanywhere.com/ocr/sync
-```
-
-The setup downloads Persian and English Tesseract language data into the
-account and generates the API key required by the iOS app.
-
-## Optional: deploy from GitHub to Render
-
-1. Push this repository to GitHub.
-2. In Render, choose **New > Blueprint**.
-3. Connect the repository. Render reads `render.yaml`, builds the Docker image,
-   creates a free web service, and generates an `API_KEY`.
-4. Open the service's **Environment** page and copy `API_KEY` into the secure
-   configuration used by the iOS app.
-5. Use the generated HTTPS URL, for example
-   `https://i2tocr-persian-ocr.onrender.com/ocr/sync`.
-
-Free Render services sleep after inactivity, so the first request after an idle
-period can be slow. Use a paid instance when predictable latency is required.
+Follow [CLOUDFLARE.md](CLOUDFLARE.md). The hosted implementation uses
+Cloudflare's multilingual AI document conversion, which internally uses the
+Gemma vision model for OCR. It runs on the Workers/Workers AI free allocation
+and does not use the Dockerfile.
 
 ## Local development
 
@@ -95,8 +77,8 @@ Run tests with:
 python -m pytest -q
 ```
 
-GitHub Actions verifies the Persian Tesseract language pack, runs the API tests,
-and builds the deployment image on every push to `main` and every pull request.
+GitHub Actions verifies both implementations: it tests and builds the local
+Docker/Tesseract service, then type-checks and tests the Cloudflare Worker.
 
 ## iOS request requirements
 

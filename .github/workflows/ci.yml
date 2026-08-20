@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  python-and-docker:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -36,3 +36,24 @@ jobs:
 
       - name: Build deployment image
         run: docker build --tag i2tocr-ocr:test .
+
+  cloudflare-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Worker dependencies
+        run: npm ci
+
+      - name: Type-check Worker
+        run: npm run typecheck
+
+      - name: Test Worker
+        run: npm test
