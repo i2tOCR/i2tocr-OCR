@@ -56,5 +56,6 @@ node_modules/
 config.ini
 secrets.py
 .env
+.env.vps
 
 # docker-data/.venv/
