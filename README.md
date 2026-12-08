@@ -86,3 +86,23 @@ Send an HTTPS `multipart/form-data` request containing the image, `lang=fas`
 (or `fas+eng`), and `config=--psm 6`. Set `X-API-Key` when enabled. The result
 is UTF-8 JSON, so Swift's `JSONDecoder` preserves Persian text without any
 manual encoding conversion.
+
+## Render Free deployment
+
+Connect this GitHub repository as a Blueprint using `render.yaml`. The service
+runs the Docker image on the free web plan, checks `/ready` before routing
+traffic, and leaves automatic deploys off so GitHub Actions can deploy only a
+revision that passed CI.
+
+Set `RENDER_DEPLOY_HOOK_URL` as a GitHub Actions secret and `RENDER_OCR_URL` as an
+Actions variable containing the HTTPS service URL. Then run **Test and deploy
+OCR API** on `main`. The deploy job waits for `/ready` to identify the exact
+commit and sends synthetic Persian, mixed-language, and blank images to both
+OCR endpoints. For an authenticated service, set the Render `API_KEY` and the
+matching GitHub Actions secret `OCR_API_KEY`. The public web client uses no API
+key, so omit `API_KEY` for that deployment or use a server-side proxy.
+
+After the smoke test succeeds, set the web client's `ocr-endpoint` and the iOS
+cloud endpoint to `https://YOUR-SERVICE.onrender.com/ocr/sync`. For local
+verification, run Docker Compose and execute
+`python3 scripts/smoke_ocr.py http://127.0.0.1:8000`.

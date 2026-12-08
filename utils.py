@@ -30,6 +30,17 @@ Image.MAX_IMAGE_PIXELS = config.MAX_IMAGE_PIXELS
 class OCRProcessingError(RuntimeError):
     """A safe processing error that may be returned to an API client."""
 
+    def __init__(self, detail: str, status_code: int = 422):
+        super().__init__(detail)
+        self.status_code = status_code
+
+
+def installed_languages() -> set[str]:
+    try:
+        return set(pytesseract.get_languages(config=""))
+    except (OSError, pytesseract.TesseractError):
+        return set()
+
 
 def ocr_core(
     image_bytes: bytes,
@@ -76,12 +87,12 @@ def ocr_core(
     except (UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
         raise OCRProcessingError("Invalid, corrupted, or oversized image.") from exc
     except pytesseract.TesseractNotFoundError as exc:
-        raise OCRProcessingError("OCR engine is unavailable.") from exc
+        raise OCRProcessingError("OCR engine is unavailable.", 503) from exc
     except pytesseract.TesseractError as exc:
         raise OCRProcessingError("Tesseract could not process this image or language.") from exc
     except RuntimeError as exc:
         if "timeout" in str(exc).lower():
-            raise OCRProcessingError("OCR processing timed out.") from exc
+            raise OCRProcessingError("OCR processing timed out.", 504) from exc
         raise OCRProcessingError("Image processing failed.") from exc
     except Exception as exc:
         raise OCRProcessingError("Image processing failed.") from exc
