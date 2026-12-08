@@ -71,6 +71,8 @@ Or run the complete image:
 docker compose up --build
 ```
 
+Docker Compose binds the API to `127.0.0.1:8000` by default.
+
 Run tests with:
 
 ```bash
@@ -79,6 +81,57 @@ python -m pytest -q
 
 GitHub Actions verifies both implementations: it tests and builds the local
 Docker/Tesseract service, then type-checks and tests the Cloudflare Worker.
+
+## Deploy the OCR API on a VPS
+
+Install Docker Engine with Docker Compose v2, Git, and Python 3 on the VPS.
+From a checkout of the deployment commit, run:
+
+```bash
+cp -n .env.vps.example .env.vps
+chmod 600 .env.vps
+```
+
+Generate a key with `openssl rand -hex 32` and set `API_KEY` in `.env.vps`.
+Then build and test the service:
+
+```bash
+bash scripts/deploy_vps.sh
+```
+
+The script builds the image from the checkout, waits for `/ready` to report
+the current Git commit, and exercises both OCR endpoints using Persian,
+mixed-language, and blank images. Re-run it after pulling a new commit to
+update the service.
+
+### Test with the VPS IP
+
+From your computer, forward the API over SSH. Replace the user and IP with
+the VPS connection details:
+
+```bash
+ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 YOUR_USER@YOUR_VPS_IP
+```
+
+While the tunnel is open, use `http://127.0.0.1:8000/docs` or run
+`curl http://127.0.0.1:8000/ready` on your computer. If you change
+`OCR_HOST_PORT` on the VPS, update the destination port in the SSH command.
+
+### Publish HTTPS
+
+Point a DNS hostname such as `ocr.example.com` to the VPS. Allow inbound TCP
+ports 80 and 443 and keep the OCR port private. Those ports must be available
+for Caddy. Then run:
+
+```bash
+bash scripts/deploy_vps.sh ocr.example.com
+```
+
+Caddy provisions and renews the public TLS certificate. The script runs the
+same smoke checks over HTTPS. Clients send `X-API-Key` to
+`https://ocr.example.com/ocr/sync`. Keep the key on trusted clients or a
+server-side proxy. Set `CORS_ORIGINS` to the exact browser origin when a
+browser integration is needed.
 
 ## iOS request requirements
 

@@ -35,14 +35,19 @@ jobs:
       - name: Run tests
         run: pytest -q
 
-      - name: Build deployment image
-        run: docker build --tag i2tocr-ocr:test .
-
       - name: Verify real Tesseract recognition in Docker
+        env:
+          API_KEY: test-only-ocr-key
+          OCR_API_KEY: test-only-ocr-key
+          OCR_DEPLOY_COMMIT: ${{ github.sha }}
         run: |
-          docker run --detach --name i2tocr-test --publish 127.0.0.1:8000:8000 \
-            --env OCR_DEPLOY_COMMIT="$GITHUB_SHA" i2tocr-ocr:test
-          trap 'docker logs i2tocr-test; docker rm -f i2tocr-test' EXIT
+          trap 'docker compose logs ocr; docker compose down' EXIT
+          docker compose config --quiet
+          docker compose up --build --wait --wait-timeout 120 ocr
+          test "$(docker compose port ocr 8000)" = "127.0.0.1:8000"
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --request POST http://127.0.0.1:8000/ocr/sync)
+          test "$status" = "401"
           python scripts/smoke_ocr.py http://127.0.0.1:8000 --commit "$GITHUB_SHA"
 
   cloudflare-worker:
