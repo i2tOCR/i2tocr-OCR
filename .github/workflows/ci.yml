@@ -24,6 +24,19 @@ jobs:
               foreground = img.point(lambda value: 255 if value < 160 else 0)
               box = foreground.getbbox()
               print(name, "bbox", box, "current", repr(ocr_core(open("/fixtures/"+name,"rb").read(), lang)), flush=True)
+              gap = max(12, min((box[3]-box[1])//8,24))
+              rows = [y for y in range(box[1],box[3]) if foreground.crop((box[0],y,box[2],y+1)).getbbox()]
+              ranges = [[rows[0], rows[0]+1]]
+              for y in rows[1:]:
+                  if y-ranges[-1][1] > gap:
+                      ranges.append([y,y+1])
+                  else:
+                      ranges[-1][1]=y+1
+              for top,bottom in ranges:
+                  band = img.crop((box[0],top,box[2],bottom))
+                  ink = band.point(lambda value: 255 if value<160 else 0).getbbox()
+                  line = ImageOps.expand(band.crop(ink), border=16, fill=255)
+                  print(name,"band",top,bottom,"raw",repr(pytesseract.image_to_string(line,lang=lang,config="--dpi 180 --psm 13",timeout=10).strip()),flush=True)
               exact = img.crop(box)
               for scale in [1, 0.6, 0.35]:
                   sized = exact.resize(tuple(round(value * scale) for value in exact.size), Image.Resampling.LANCZOS)
