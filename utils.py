@@ -43,6 +43,26 @@ def installed_languages() -> set[str]:
         return set()
 
 
+def _short_text_lines(gray: np.ndarray, foreground: np.ndarray) -> list[np.ndarray]:
+    ink_rows = np.flatnonzero(np.any(foreground, axis=1))
+    if not ink_rows.size:
+        return []
+    gap = max(12, min((int(ink_rows[-1]) - int(ink_rows[0]) + 1) // 8, 24))
+    splits = np.flatnonzero(np.diff(ink_rows) > gap + 1) + 1
+    if splits.size >= 4:
+        return []
+
+    lines = []
+    for band in np.split(ink_rows, splits):
+        top, bottom = int(band[0]), int(band[-1]) + 1
+        if bottom - top < 8:
+            continue
+        x, _, width, _ = cv2.boundingRect(foreground[top:bottom])
+        crop = gray[top:bottom, x:x + width]
+        lines.append(cv2.copyMakeBorder(crop, 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=255))
+    return lines
+
+
 def ocr_core(
     image_bytes: bytes,
     lang: str = "fas",
@@ -52,12 +72,12 @@ def ocr_core(
     """Validate and recognize one image, returning Unicode text."""
     deadline = time.monotonic() + timeout
 
-    def recognize(page: np.ndarray) -> str:
+    def recognize(page: np.ndarray, options: str = config_value) -> str:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise OCRProcessingError("OCR processing timed out.", 504)
         text = pytesseract.image_to_string(
-            Image.fromarray(page), lang=lang, config=config_value, timeout=remaining,
+            Image.fromarray(page), lang=lang, config=options, timeout=remaining,
         )
         return (text or "").strip()
 
@@ -90,6 +110,15 @@ def ocr_core(
         else:
             page = gray
         text = recognize(page)
+        if config_value == "--psm 6" and "fas" in lang.split("+"):
+            lines = _short_text_lines(gray, foreground)
+            recognized_count = sum(bool(line.strip()) for line in text.splitlines())
+            if len(lines) > recognized_count:
+                # Raw line mode can recover Persian lines that page segmentation misses.
+                recovered = [recognize(line, "--dpi 180 --psm 13") for line in lines]
+                recovered = [line for line in recovered if line]
+                if len(recovered) > recognized_count:
+                    text = "\n".join(recovered)
         if text:
             return text
 
