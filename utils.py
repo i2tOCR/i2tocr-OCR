@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import time
 import warnings
 
 import cv2
@@ -49,6 +50,17 @@ def ocr_core(
     timeout: int = 60,
 ) -> str:
     """Validate and recognize one image, returning Unicode text."""
+    deadline = time.monotonic() + timeout
+
+    def recognize(page: np.ndarray) -> str:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise OCRProcessingError("OCR processing timed out.", 504)
+        text = pytesseract.image_to_string(
+            Image.fromarray(page), lang=lang, config=config_value, timeout=remaining,
+        )
+        return (text or "").strip()
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -63,9 +75,25 @@ def ocr_core(
         if img.width > _MAX_DIM or img.height > _MAX_DIM:
             img.thumbnail((_MAX_DIM, _MAX_DIM), Image.Resampling.LANCZOS)
 
-        img_cv = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
-        denoised = cv2.medianBlur(img_cv, 3)
-        gray = cv2.cvtColor(denoised, cv2.COLOR_BGR2GRAY)
+        gray = cv2.medianBlur(cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2GRAY), 3)
+        low, high, _, _ = cv2.minMaxLoc(gray)
+        if low == high:
+            return ""
+
+        # Keep the grayscale strokes intact for Tesseract's own thresholding.
+        # The foreground mask locates the content and removes excess margins.
+        _, foreground = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        x, y, width, height = cv2.boundingRect(foreground)
+        if width and height:
+            cropped = gray[y:y + height, x:x + width]
+            page = cv2.copyMakeBorder(cropped, 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=255)
+        else:
+            page = gray
+        text = recognize(page)
+        if text:
+            return text
+
+        # Keep adaptive thresholding as a fallback for unevenly lit images.
         binarised = cv2.adaptiveThreshold(
             gray,
             255,
@@ -74,14 +102,7 @@ def ocr_core(
             blockSize=11,
             C=2,
         )
-
-        text = pytesseract.image_to_string(
-            Image.fromarray(binarised),
-            lang=lang,
-            config=config_value,
-            timeout=timeout,
-        )
-        return (text or "").strip()
+        return recognize(binarised)
     except OCRProcessingError:
         raise
     except (UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
