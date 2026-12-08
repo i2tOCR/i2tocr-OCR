@@ -1,97 +1,34 @@
-name: Test and deploy OCR API
-
+name: Diagnose Persian OCR
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [ocr-persian-diagnostic]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  python-and-docker:
+  inspect:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install Persian Tesseract and Python dependencies
+      - uses: actions/checkout@v6
+      - run: docker build --tag i2tocr-ocr:diagnostic .
+      - name: Compare Tesseract input scales and page modes
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
+          docker run --rm -i -v "$PWD/tests/fixtures:/fixtures:ro" i2tocr-ocr:diagnostic python - <<'PY'
+          from PIL import Image, ImageOps
+          import pytesseract
+          from utils import ocr_core
 
-      - name: Verify Persian language data
-        run: tesseract --list-langs | grep --line-regexp fas
-
-      - name: Run tests
-        run: pytest -q
-
-      - name: Build deployment image
-        run: docker build --tag i2tocr-ocr:test .
-
-      - name: Verify real Tesseract recognition in Docker
-        run: |
-          docker run --detach --name i2tocr-test --publish 127.0.0.1:8000:8000 \
-            --env OCR_DEPLOY_COMMIT="$GITHUB_SHA" i2tocr-ocr:test
-          trap 'docker logs i2tocr-test; docker rm -f i2tocr-test' EXIT
-          python scripts/smoke_ocr.py http://127.0.0.1:8000 --commit "$GITHUB_SHA"
-
-  cloudflare-worker:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install Worker dependencies
-        run: npm ci
-
-      - name: Type-check Worker
-        run: npm run typecheck
-
-      - name: Test Worker
-        run: npm test
-
-  deploy-render:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [python-and-docker, cloudflare-worker]
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    concurrency:
-      group: render-production
-      cancel-in-progress: false
-    env:
-      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-      RENDER_OCR_URL: ${{ vars.RENDER_OCR_URL }}
-      OCR_API_KEY: ${{ secrets.OCR_API_KEY }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Deploy exact revision and verify public OCR
-        env:
-          OCR_WEB_ORIGIN: ${{ vars.OCR_WEB_ORIGIN || 'https://i2tocr.github.io' }}
-        run: |
-          if [ -z "$RENDER_DEPLOY_HOOK_URL" ] && [ -z "$RENDER_OCR_URL" ]; then
-            echo '::notice::Render deployment requires RENDER_DEPLOY_HOOK_URL and RENDER_OCR_URL.'
-            if [ "$GITHUB_EVENT_NAME" = 'workflow_dispatch' ]; then exit 1; fi
-            exit 0
-          fi
-          test -n "$RENDER_DEPLOY_HOOK_URL" && test -n "$RENDER_OCR_URL" || {
-            echo '::error::Configure both RENDER_DEPLOY_HOOK_URL and RENDER_OCR_URL.'
-            exit 1
-          }
-          python3 scripts/smoke_ocr.py "$RENDER_OCR_URL" \
-            --trigger-render --commit "$GITHUB_SHA" --origin "$OCR_WEB_ORIGIN" --wait 600
+          for name, lang in [("persian.png", "fas"), ("mixed.png", "fas+eng")]:
+              img = Image.open("/fixtures/" + name).convert("L")
+              foreground = img.point(lambda value: 255 if value < 160 else 0)
+              box = foreground.getbbox()
+              print(name, "bbox", box, "current", repr(ocr_core(open("/fixtures/"+name,"rb").read(), lang)), flush=True)
+              exact = img.crop(box)
+              for scale in [1, 0.6, 0.35]:
+                  sized = exact.resize(tuple(round(value * scale) for value in exact.size), Image.Resampling.LANCZOS)
+                  page = ImageOps.expand(sized, border=16, fill=255)
+                  for psm in [3, 6, 7, 11, 13]:
+                      result = pytesseract.image_to_string(page, lang=lang, config=f"--dpi 180 --psm {psm}", timeout=10).strip()
+                      print(name, "scale", scale, "psm", psm, repr(result), flush=True)
+          PY
