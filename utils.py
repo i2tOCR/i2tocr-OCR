@@ -43,7 +43,9 @@ def installed_languages() -> set[str]:
         return set()
 
 
-def _short_text_lines(gray: np.ndarray, foreground: np.ndarray) -> list[np.ndarray]:
+def _short_text_lines(image: Image.Image) -> list[np.ndarray]:
+    gray = np.asarray(image.convert("L"))
+    _, foreground = cv2.threshold(gray, 159, 255, cv2.THRESH_BINARY_INV)
     ink_rows = np.flatnonzero(np.any(foreground, axis=1))
     if not ink_rows.size:
         return []
@@ -111,7 +113,7 @@ def ocr_core(
             page = gray
         text = recognize(page)
         if config_value == "--psm 6" and "fas" in lang.split("+"):
-            lines = _short_text_lines(gray, foreground)
+            lines = _short_text_lines(img)
             recognized_count = sum(bool(line.strip()) for line in text.splitlines())
             if len(lines) > recognized_count:
                 # Raw line mode can recover Persian lines that page segmentation misses.
