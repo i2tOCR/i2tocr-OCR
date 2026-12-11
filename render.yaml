@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: i2tocr-ocr-api
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /ready
+    autoDeployTrigger: "off"
+    envVars:
+      - key: OCR_MAX_CONCURRENCY
+        value: "1"
+      - key: OCR_TIMEOUT_SECONDS
+        value: "60"
+      - key: OCR_UPLOAD_TIMEOUT_SECONDS
+        value: "15"
+      - key: MAX_FILE_MB
+        value: "10"
+      - key: MAX_IMAGE_PIXELS
+        value: "16000000"
+      - key: OMP_THREAD_LIMIT
+        value: "1"
+      - key: CORS_ORIGINS
+        value: https://i2tocr.github.io,https://i2tocr.com,https://www.i2tocr.com

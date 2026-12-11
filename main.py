@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Optional
+from contextlib import asynccontextmanager
 
 import config
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from utils import OCRProcessingError, ocr_core
+from request_limits import OCRRequestLimits, error_response
+from utils import OCRProcessingError, installed_languages, ocr_core
 
 
 class OCRData(BaseModel):
@@ -22,16 +26,18 @@ class OCRData(BaseModel):
 
 class ServerResponse(BaseModel):
     status: str
-    data: Optional[OCRData] = None
-    detail: Optional[str] = None
+    data: OCRData | None = None
+    detail: str | None = None
 
 
-app = FastAPI(
-    title="i2t Persian OCR API",
-    description="Single-service Persian-first OCR powered by Tesseract.",
-    version="3.0.0",
-)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.languages = await asyncio.to_thread(installed_languages)
+    yield
 
+
+app = FastAPI(title="i2t Persian OCR API", version="3.0.0", lifespan=lifespan)
+app.add_middleware(OCRRequestLimits)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
@@ -40,102 +46,72 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-API-Key"],
 )
 
-_ocr_slots = asyncio.Semaphore(config.OCR_MAX_CONCURRENCY)
-_LANG_RE = re.compile(r"[a-z]{3}(?:\+[a-z]{3})*")
+_api_key = APIKeyHeader(name="X-API-Key", auto_error=False)
 _CONFIG_RE = re.compile(r"--psm\s+([0-9]|1[0-3])")
 _SUPPORTED_LANGUAGES = {
-    "ara", "chi_sim", "deu", "eng", "fas", "fra",
-    "jpn", "por", "rus", "spa",
+    "ara", "chi_sim", "deu", "eng", "fas", "fra", "jpn", "por", "rus", "spa",
 }
 
 
-def _require_api_key(x_api_key: str | None = Header(default=None)) -> None:
-    """Protect public deployments when API_KEY is configured."""
-    if config.API_KEY and x_api_key != config.API_KEY:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid API key.",
-        )
+@app.exception_handler(StarletteHTTPException)
+async def handle_http_error(_request: Request, error: StarletteHTTPException):
+    return error_response(error.status_code, str(error.detail), error.headers)
 
 
-async def _read_limited(file: UploadFile) -> bytes:
-    """Read an upload incrementally so the size limit also protects API memory."""
-    data = bytearray()
-    try:
-        while chunk := await file.read(1024 * 1024):
-            data.extend(chunk)
-            if len(data) > config.MAX_FILE_BYTES:
-                raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail=f"File exceeds the {config.MAX_FILE_MB} MB limit.",
-                )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="Could not read uploaded file.") from exc
-    finally:
-        await file.close()
-
-    if not data:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    return bytes(data)
+@app.exception_handler(RequestValidationError)
+async def handle_invalid_request(_request: Request, _error: RequestValidationError):
+    return error_response(422, "Provide one image in the 'file' field and valid OCR options.")
 
 
 def _clean_lang(lang: str) -> str:
-    lang = lang.strip().lower()
-    if not _LANG_RE.fullmatch(lang):
-        raise HTTPException(status_code=400, detail="Invalid language. Use 'fas' or 'fas+eng'.")
-    missing = set(lang.split("+")) - _SUPPORTED_LANGUAGES
-    if missing:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Language pack is not installed: {', '.join(sorted(missing))}.",
-        )
-    return lang
+    choices = lang.strip().lower().split("+")
+    if not all(choice in _SUPPORTED_LANGUAGES for choice in choices):
+        raise HTTPException(400, "Unsupported OCR language. Use supported codes such as 'fas' or 'fas+eng'.")
+    return "+".join(choices)
 
 
 def _clean_config(value: str) -> str:
-    value = value.strip()
-    match = _CONFIG_RE.fullmatch(value)
+    match = _CONFIG_RE.fullmatch(value.strip())
     if not match:
-        raise HTTPException(status_code=400, detail="Config must be exactly '--psm N' (N: 0-13).")
+        raise HTTPException(400, "Config must be exactly '--psm N' (N: 0-13).")
     return f"--psm {match.group(1)}"
-
-
-async def _perform_ocr(raw: bytes, lang: str, tesseract_config: str) -> ServerResponse:
-    try:
-        async with _ocr_slots:
-            text = await asyncio.to_thread(
-                ocr_core,
-                raw,
-                lang,
-                tesseract_config,
-                config.OCR_TIMEOUT_SECONDS,
-            )
-    except OCRProcessingError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    return ServerResponse(
-        status="success",
-        data=OCRData(language=lang, config=tesseract_config, text=text),
-    )
 
 
 @app.get("/", tags=["Health"])
 def health():
-    return {"status": "ok", "service": "i2t Persian OCR API", "version": "3.0.0"}
+    return {"status": "ok", "service": "i2t Persian OCR API", "version": app.version}
 
 
-@app.post("/ocr", response_model=ServerResponse, tags=["OCR"])
-@app.post("/ocr/sync", response_model=ServerResponse, tags=["OCR"])
+@app.get("/ready", tags=["Health"])
+def ready(request: Request):
+    if not {"fas", "eng"}.issubset(request.app.state.languages):
+        return error_response(503, "The OCR engine or required language packs are unavailable.")
+    return {"status": "ok", "commit": config.DEPLOY_COMMIT}
+
+
+@app.post("/ocr", response_model=ServerResponse, tags=["OCR"], dependencies=[Depends(_api_key)])
+@app.post("/ocr/sync", response_model=ServerResponse, tags=["OCR"], dependencies=[Depends(_api_key)])
 async def recognize(
+    request: Request,
     file: UploadFile = File(...),
     lang: str = Form("fas"),
     config_value: str = Form("--psm 6", alias="config"),
-    _: None = Depends(_require_api_key),
 ):
-    """Recognize an image directly; `fas` is the default language."""
     clean_lang = _clean_lang(lang)
     clean_config = _clean_config(config_value)
-    raw = await _read_limited(file)
-    return await _perform_ocr(raw, clean_lang, clean_config)
+    if not set(clean_lang.split("+")).issubset(request.app.state.languages):
+        raise HTTPException(503, "The requested OCR language packs are unavailable.")
+    try:
+        raw = await file.read(config.MAX_FILE_BYTES + 1)
+    finally:
+        await file.close()
+    if len(raw) > config.MAX_FILE_BYTES:
+        raise HTTPException(413, f"File exceeds the {config.MAX_FILE_MB} MB limit.")
+    if not raw:
+        raise HTTPException(400, "Uploaded file is empty.")
+
+    try:
+        text = await asyncio.to_thread(ocr_core, raw, clean_lang, clean_config, config.OCR_TIMEOUT_SECONDS)
+    except OCRProcessingError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return ServerResponse(status="success", data=OCRData(language=clean_lang, config=clean_config, text=text))

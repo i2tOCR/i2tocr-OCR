@@ -1,9 +1,10 @@
-name: Test OCR API
+name: Test and deploy OCR API
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,6 +38,13 @@ jobs:
       - name: Build deployment image
         run: docker build --tag i2tocr-ocr:test .
 
+      - name: Verify real Tesseract recognition in Docker
+        run: |
+          docker run --detach --name i2tocr-test --publish 127.0.0.1:8000:8000 \
+            --env OCR_DEPLOY_COMMIT="$GITHUB_SHA" i2tocr-ocr:test
+          trap 'docker logs i2tocr-test; docker rm -f i2tocr-test' EXIT
+          python scripts/smoke_ocr.py http://127.0.0.1:8000 --commit "$GITHUB_SHA"
+
   cloudflare-worker:
     runs-on: ubuntu-latest
     steps:
@@ -57,3 +65,33 @@ jobs:
 
       - name: Test Worker
         run: npm test
+
+  deploy-render:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [python-and-docker, cloudflare-worker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    concurrency:
+      group: render-production
+      cancel-in-progress: false
+    env:
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      RENDER_OCR_URL: ${{ vars.RENDER_OCR_URL }}
+      OCR_API_KEY: ${{ secrets.OCR_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy exact revision and verify public OCR
+        env:
+          OCR_WEB_ORIGIN: ${{ vars.OCR_WEB_ORIGIN || 'https://i2tocr.github.io' }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ] && [ -z "$RENDER_OCR_URL" ]; then
+            echo '::notice::Render deployment requires RENDER_DEPLOY_HOOK_URL and RENDER_OCR_URL.'
+            if [ "$GITHUB_EVENT_NAME" = 'workflow_dispatch' ]; then exit 1; fi
+            exit 0
+          fi
+          test -n "$RENDER_DEPLOY_HOOK_URL" && test -n "$RENDER_OCR_URL" || {
+            echo '::error::Configure both RENDER_DEPLOY_HOOK_URL and RENDER_OCR_URL.'
+            exit 1
+          }
+          python3 scripts/smoke_ocr.py "$RENDER_OCR_URL" \
+            --trigger-render --commit "$GITHUB_SHA" --origin "$OCR_WEB_ORIGIN" --wait 600
