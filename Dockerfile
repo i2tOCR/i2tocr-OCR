@@ -1,9 +1,14 @@
-FROM python:3.12-slim
+ARG PYTHON_IMAGE=python:3.12-slim
+FROM ${PYTHON_IMAGE}
 
 WORKDIR /app
 
-# System deps: Tesseract + language packs + OpenCV runtime libs
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Native OCR engine and language packs. OpenCV uses the headless wheel.
+ARG DEBIAN_MIRROR=https://deb.debian.org
+RUN sed -i \
+    -e 's|http://deb.debian.org/debian-security|https://security.debian.org/debian-security|g' \
+    -e "s|http://deb.debian.org/|${DEBIAN_MIRROR}/|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
     tesseract-ocr-eng \
     tesseract-ocr-fas \
@@ -15,11 +20,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr-por \
     tesseract-ocr-rus \
     tesseract-ocr-chi-sim \
-    libgl1 \
-    libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
