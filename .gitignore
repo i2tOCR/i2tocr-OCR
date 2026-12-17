@@ -59,3 +59,23 @@ secrets.py
 .env.vps
 
 # docker-data/.venv/
+
+# Operating system files
+._*
+Thumbs.db
+desktop.ini
+
+# Python
+.mypy_cache/
+.ruff_cache/
+
+# Node.js
+.npm/
+.eslintcache
+npm-debug.log*
+yarn-error.log*
+*.tsbuildinfo
+
+# Local configuration
+.env.local
+.env.*.local
